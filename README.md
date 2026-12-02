@@ -303,4 +303,23 @@ En el **Wazuh Server**, edita `/var/ossec/etc/ossec.conf` y añade el siguiente 
 <integration>
   <name>virustotal</name>
   <api_key>TU_API_KEY_VIRUSTOTAL</api_key>
-  <group
+  <group>syscheck</group>
+  <alert_format>json</alert_format>
+</integration>
+
+sudo systemctl restart wazuh-manager
+
+Probar desde un agente:
+logger -t sshd -p auth.warning "Failed password for invalid user test from 84.11.146.62 port 4444 ssh2"
+Debería saltar una alerta del tipo: IOC de MISP: intento de autenticación desde 84.11.146.62
+
+Paso 3. Probar con el archivo EICAR
+EICAR es un archivo de prueba estándar, inofensivo, que todos los antivirus detectan como malicioso. En srv-linux01:
+sudo curl -Lo /root/eicar.com https://secure.eicar.org/eicar.com
+En el dashboard, filtra por rule.groups: virustotal: verás la alerta indicando cuántos motores detectaron el archivo, junto al enlace al informe. Elimina luego el archivo de prueba.
+
+La alerta debeía ser algo así: VirusTotal: Alert - /root/eicar.com - 64 engines detected this file
+
+Ahora falta la respuesta activa. Para esto, seguir la guía: https://documentation.wazuh.com/current/proof-of-concept-guide/detect-remove-malware-virustotal.html
+
+5.- Queda pendiente la instalación e integración del SOAR Shuffle
