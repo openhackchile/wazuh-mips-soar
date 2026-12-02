@@ -319,7 +319,7 @@ sudo systemctl restart wazuh-manager
 El archivo **EICAR** es un estándar inofensivo utilizado para validar motores antimalware. Descárgalo en el directorio monitoreado del agente (`srv-linux01`):
 
 ```bash
-sudo curl -Lo /root/eicar.com [https://secure.eicar.org/eicar.com](https://secure.eicar.org/eicar.com)
+sudo curl -Lo /root/eicar.com https://secure.eicar.org/eicar.com
 ```
 
 En el **Wazuh Dashboard**, filtra por `rule.groups: virustotal`. Observarás una alerta con el enlace al reporte de VirusTotal y el conteo de motores que marcaron el archivo como malicioso:
