@@ -24,7 +24,7 @@ Puedes desplegar este laboratorio en **AWS EC2** o en un entorno de **virtualiza
 Utilizamos el instalador automático oficial de la [documentación de Wazuh](https://documentation.wazuh.com/current/quickstart.html):
 
 ```bash
-curl -sO https://packages.wazuh.com/4.14/wazuh-install.sh && sudo bash ./wazuh-install.sh -a
+curl -sO [https://packages.wazuh.com/4.14/wazuh-install.sh](https://packages.wazuh.com/4.14/wazuh-install.sh) && sudo bash ./wazuh-install.sh -a
 ```
 
 Al finalizar el despliegue, la terminal mostrará las credenciales y la URL de acceso al dashboard:
@@ -306,20 +306,39 @@ En el **Wazuh Server**, edita `/var/ossec/etc/ossec.conf` y añade el siguiente 
   <group>syscheck</group>
   <alert_format>json</alert_format>
 </integration>
+```
 
+Reinicia el gestor de Wazuh:
+
+```bash
 sudo systemctl restart wazuh-manager
+```
 
-Probar desde un agente:
-logger -t sshd -p auth.warning "Failed password for invalid user test from 84.11.146.62 port 4444 ssh2"
-Debería saltar una alerta del tipo: IOC de MISP: intento de autenticación desde 84.11.146.62
+### Paso 3: Prueba de detección con archivo EICAR
 
-Paso 3. Probar con el archivo EICAR
-EICAR es un archivo de prueba estándar, inofensivo, que todos los antivirus detectan como malicioso. En srv-linux01:
-sudo curl -Lo /root/eicar.com https://secure.eicar.org/eicar.com
-En el dashboard, filtra por rule.groups: virustotal: verás la alerta indicando cuántos motores detectaron el archivo, junto al enlace al informe. Elimina luego el archivo de prueba.
+El archivo **EICAR** es un estándar inofensivo utilizado para validar motores antimalware. Descárgalo en el directorio monitoreado del agente (`srv-linux01`):
 
-La alerta debeía ser algo así: VirusTotal: Alert - /root/eicar.com - 64 engines detected this file
+```bash
+sudo curl -Lo /root/eicar.com [https://secure.eicar.org/eicar.com](https://secure.eicar.org/eicar.com)
+```
 
-Ahora falta la respuesta activa. Para esto, seguir la guía: https://documentation.wazuh.com/current/proof-of-concept-guide/detect-remove-malware-virustotal.html
+En el **Wazuh Dashboard**, filtra por `rule.groups: virustotal`. Observarás una alerta con el enlace al reporte de VirusTotal y el conteo de motores que marcaron el archivo como malicioso:
 
-5.- Queda pendiente la instalación e integración del SOAR Shuffle
+```text
+VirusTotal: Alert - /root/eicar.com - 64 engines detected this file
+```
+
+Una vez verificada la alerta, elimina el archivo de prueba:
+
+```bash
+sudo rm -f /root/eicar.com
+```
+
+> [!NOTE]
+> **Respuesta Activa (Opcional):** Para configurar la eliminación automática de archivos maliciosos detectados por VirusTotal, sigue la [guía oficial de Active Response de Wazuh](https://documentation.wazuh.com/current/proof-of-concept-guide/detect-remove-malware-virustotal.html).
+
+---
+
+## 6. Próximos Pasos (Roadmap)
+
+- [ ] **Despliegue de Shuffle SOAR:** Instalación mediante Docker y conexión con los webhooks de Wazuh para automatizar flujos de respuesta ante incidentes.
