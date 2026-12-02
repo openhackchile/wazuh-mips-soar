@@ -1,0 +1,192 @@
+Estas tecnologías soc las vamos a instalar en instancias AWS EC2 t3.large, AMI Ubuntu 24.04. 
+Si se hace con VMs locales, se deben usar máquinas virtuales Ubuntu 24.04 con 8 gigas de RAM, 2 CPU y 100 GIGAS de almacenamiento.
+1.- Instalación de Wazuh.
+Para esto usamos la guía oficial: https://documentation.wazuh.com/current/quickstart.html
+
+curl -sO https://packages.wazuh.com/4.14/wazuh-install.sh && sudo bash ./wazuh-install.sh -a
+Al finalizar, debería salir algo así:
+INFO: --- Summary ---
+INFO: You can access the web interface https://<WAZUH_DASHBOARD_IP_ADDRESS>
+    User: admin
+    Password: <ADMIN_PASSWORD>
+INFO: Installation finished.
+
+Esas son las credenciales y hay que acceder vía https
+
+2.- Enrolamiento de agentes
+Para los agentes, uno será un Ubuntu 24.04, en una instancia t3.small, un SSD de 20 Gigas, y otro un Windows 
+Importante para el enrolamiento: El grupo de seguridad del SIEM debe permitir todo el tráfico desde la red de la VPC, que por defecto es 172.31.0.0/16.
+La IP que se debe usar para desplegar los agentes en Assign a server address es la IP privada de Wazuh.
+Una vez seteados todos los valores, se crea una línea de comandos wget, parecido a esto:
+wget https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_4.14.11-1_amd64.deb && sudo WAZUH_MANAGER='172.31.47.95' WAZUH_AGENT_GROUP='default' WAZUH_AGENT_NAME='linux-1' dpkg -i ./wazuh-agent_4.14.11-1_amd64.deb
+Esa se copia y pega en el agente Linux.
+Luego se inician el agente, usando:
+sudo systemctl daemon-reload
+sudo systemctl enable wazuh-agent
+sudo systemctl start wazuh-agent
+
+Para Windows es similar, sólo que genera un script de PowerShell
+
+3.- Instalar MISP
+Para la instalación, usamos la guía oficial: 
+https://github.com/misp/misp-docker
+Instalar Docker y otras dependencias en la máquina misp
+sudo apt update
+sudo apt install -y docker.io docker-compose-v2 git net-tools
+sudo docker compose version
+
+Descargar el proyecto y preparar la configuración
+git clone https://github.com/MISP/misp-docker.git
+cd misp-docker
+
+Definir la URL base
+Edita el archivo .env y define la variable BASE_URL con la dirección por la que accederás a MISP. Es un requisito para que los enlaces internos, la API y la sincronización funcionen. para el ejemplo se usará la IP pública entregada por AWS.
+sudo cp template.env .env
+sudo nano .env
+ 
+BASE_URL=https://IP_publica_EC2 (Es importante que sea https)
+
+Crear certificados, descargar las imágenes y levantar los servicios
+Como el sitio va a usar https, se requiere crear el certificado X509 y los archivos necesarios dentro de la carpeta ssl. También es importante otorgar los permisos correctos.
+sudo mkdir -p ssl
+cd ssl
+sudo openssl req -x509 -nodes -newkey rsa:4096 -days 365   -keyout ssl/key.pem -out ssl/cert.pem   -subj "/CN=IP_publica_EC2"   -addext "subjectAltName=IP:IP_publica_EC2"
+
+sudo docker compose pull
+sudo docker compose up -d
+sudo docker ps
+
+El primer arranque puede tardar varios minutos mientras se inicializa la base de datos. Cuando todos los contenedores aparezcan en estado running o healthy, la plataforma estará lista.
+
+Si aparece el error de ✘ Container misp-docker-misp-core-1     Error.
+Se debe correr el siguiente comando: sudo docker compose exec misp-core /var/www/MISP/app/Console/cake Admin setSetting MISP.baseurl "https://IP_publica_EC2"
+cambiar grupo y permisos
+cd /home/ubuntu/misp-docker
+sudo chgrp 101 ssl/key.pem
+sudo chmod 640 ssl/key.pem
+sudo docker compose restart misp-nginx
+y esperar unos minutos. Revisar con netstat -tnlp
+
+Primer ingreso y cambio de credenciales (Debe ser una password robusta)
+Ingresa a https://IP_publica_EC2 con las credenciales por defecto admin@admin.test / admin. MISP exige cambiar la contraseña en el primer ingreso. Estas credenciales son públicas: cambiarlas no es opcional.
+
+Agregar feeds de indicadores de compromiso
+Los feeds son los elementos que MISP utiliza para descargar informes de amenazas, IoC, etc. Estos feeds contienen todos los datos que MISP almacena. Por defecto, MISP no viene configurado con feeds habilitados; debemos importar y habilitar nuestros propios feeds para poder utilizarlos.
+Sitio oficial de feeds: https://github.com/MISP/MISP/blob/2.4/app/files/feed-metadata/defaults.json
+
+En Sync Actions, luego en Import Feeds from JSON, se pega todo y clic en ADD. Habilitamos los feeds y clic en Fetch and store all feed data. En Administration/Jobs, se puede ver la carga.
+Y en Event Actions/List Events, los podemos ver.
+
+4.- integración de MISP con Wazuh mediante una lista CDB
+Wazuh permite usar listas CDB (pares clave:valor) dentro de sus reglas. Exportarás las IP de MISP marcadas con to_ids a una lista y crearás reglas que alerten cuando una de ellas aparezca en los eventos.
+Paso 1. Crear el script de exportación en wazuh-server
+sudo nano /usr/local/bin/misp2wazuh.sh
+ 
+#!/bin/bash
+MISP_URL="https://192.168.56.30"
+MISP_KEY="TU_CLAVE_API_MISP"
+LIST="/var/ossec/etc/lists/misp-ip"
+TMP=$(mktemp)
+
+curl -sk --fail -X POST "$MISP_URL/attributes/restSearch" \
+  -H "Authorization: $MISP_KEY" -H "Accept: application/json" \
+  -H "Content-Type: application/json" \
+  -d '{"returnFormat":"text","type":["ip-src","ip-dst"],"to_ids":1}' \
+  | sed '/^$/d; /:/ s/.*/"&"/; s/$/:misp/' | sort -u > "$TMP" || { echo "Error consultando MISP"; rm -f "$TMP"; exit 1; }
+
+# Si MISP no devuelve nada, no se pisa la lista anterior
+[ -s "$TMP" ] || { echo "Respuesta vacía, no se actualiza"; rm -f "$TMP"; exit 1; }
+
+# Reinicia el manager solo si la lista cambió
+if ! cmp -s "$TMP" "$LIST"; then
+  mv "$TMP" "$LIST"
+  chown wazuh:wazuh "$LIST"; chmod 660 "$LIST"
+  systemctl restart wazuh-manager
+  echo "Lista actualizada: $(wc -l < "$LIST") IOC"
+else
+  rm -f "$TMP"; echo "Sin cambios"
+fi
+
+  Crear el archivo /var/ossec/etc/lists/misp-ip
+  chown wazuh:wazuh /var/ossec/etc/lists/misp-ip
+  sudo chmod 700 /usr/local/bin/misp2wazuh.sh
+  sudo /usr/local/bin/misp2wazuh.sh
+  sudo cat /var/ossec/etc/lists/misp-ip
+
+Cada línea del archivo debe tener la forma IP:misp, por ejemplo 203.0.113.45:misp.
+Algo así:
+84.11.146.62:misp
+107.6.172.54:misp
+107.6.181.116:misp
+192.0.2.88:misp
+203.0.113.222:misp
+203.0.113.13:misp
+198.51.100.160:misp
+198.51.100.191:misp
+192.0.2.14:misp
+198.51.100.73:misp
+203.0.113.41:misp
+203.0.113.22:misp
+198.51.100.201:misp
+203.0.113.119:misp
+192.0.2.55:misp
+198.51.100.9:misp
+203.0.113.87:misp
+192.0.2.156:misp
+198.51.100.44:misp
+18.231.254.122:misp
+23.0.2.46:misp
+
+Paso 2. Declarar la lista en el servidor
+Edita /var/ossec/etc/ossec.conf en wazuh-server y, dentro de la sección <ruleset>, agrega:
+<list>etc/lists/misp-ip</list>
+Paso 3. Crear las reglas de detección
+Edita /var/ossec/etc/rules/local_rules.xml y agrega dos reglas: una para intentos de autenticación desde una IP registrada en MISP y otra para alertas de Suricata cuyo origen esté en la lista:
+<group name="misp,">
+  <rule id="100630" level="12">
+    <if_group>authentication_failed</if_group>
+    <list field="srcip" lookup="address_match_key">etc/lists/misp-ip</list>
+    <description>IOC de MISP: intento de autenticación desde $(srcip)</description>
+  </rule>
+  <rule id="100631" level="12">
+    <if_sid>86601</if_sid>
+    <list field="src_ip" lookup="address_match_key">etc/lists/misp-ip</list>
+    <description>IOC de MISP detectado por Suricata: $(src_ip)</description>
+  </rule>
+</group>
+
+Paso 4. Reiniciar y probar
+sudo systemctl restart wazuh-manager
+
+5.- Integración con VirusTotal
+Wazuh incluye una integración nativa con VirusTotal: cada vez que el monitoreo de integridad de archivos (FIM) detecta un archivo nuevo o modificado, el servidor consulta su hash en VirusTotal. Necesitas una cuenta gratuita en virustotal.com para obtener una API key; la API pública permite 4 consultas por minuto y 500 diarias, suficiente para un laboratorio.
+Paso 1. Monitorear un directorio en tiempo real (en srv-linux01)
+Edita /var/ossec/etc/ossec.conf del agente y, dentro de la sección <syscheck>, agrega:
+<directories realtime="yes">/root</directories>
+sudo systemctl restart wazuh-agent
+Paso 2. Activar la integración (en wazuh-server)
+Agrega el bloque en /var/ossec/etc/ossec.conf del servidor, dentro de <ossec_config>:
+<integration>
+  <name>virustotal</name>
+  <api_key>TU_API_KEY_VIRUSTOTAL</api_key>
+  <group>syscheck</group>
+  <alert_format>json</alert_format>
+</integration>
+
+sudo systemctl restart wazuh-manager
+
+Probar desde un agente:
+logger -t sshd -p auth.warning "Failed password for invalid user test from 84.11.146.62 port 4444 ssh2"
+Debería saltar una alerta del tipo: IOC de MISP: intento de autenticación desde 84.11.146.62
+
+Paso 3. Probar con el archivo EICAR
+EICAR es un archivo de prueba estándar, inofensivo, que todos los antivirus detectan como malicioso. En srv-linux01:
+sudo curl -Lo /root/eicar.com https://secure.eicar.org/eicar.com
+En el dashboard, filtra por rule.groups: virustotal: verás la alerta indicando cuántos motores detectaron el archivo, junto al enlace al informe. Elimina luego el archivo de prueba.
+
+La alerta debeía ser algo así: VirusTotal: Alert - /root/eicar.com - 64 engines detected this file
+
+Ahora falta la respuesta activa. Para esto, seguir la guía: https://documentation.wazuh.com/current/proof-of-concept-guide/detect-remove-malware-virustotal.html
+
+5.- Queda pendiente la instalación e integración del SOAR Shuffle
+
