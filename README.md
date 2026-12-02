@@ -55,8 +55,7 @@ Para monitorear endpoints (por ejemplo, una instancia **Ubuntu 24.04** `t3.small
 Copia y ejecuta en el endpoint el comando generado por la consola:
 
 ```bash
-wget [https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_4.14.11-1_amd64.deb](https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_4.14.11-1_amd64.deb) && \
-sudo WAZUH_MANAGER='172.31.47.95' WAZUH_AGENT_GROUP='default' WAZUH_AGENT_NAME='linux-1' dpkg -i ./wazuh-agent_4.14.11-1_amd64.deb
+wget https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_4.14.11-1_amd64.deb && sudo WAZUH_MANAGER='172.31.47.95' WAZUH_AGENT_GROUP='default' WAZUH_AGENT_NAME='linux-1' dpkg -i ./wazuh-agent_4.14.11-1_amd64.deb
 ```
 
 Habilita e inicia el servicio del agente:
@@ -86,7 +85,7 @@ sudo apt update
 sudo apt install -y docker.io docker-compose-v2 git net-tools
 sudo docker compose version
 
-git clone [https://github.com/MISP/misp-docker.git](https://github.com/MISP/misp-docker.git)
+git clone https://github.com/MISP/misp-docker.git
 cd misp-docker
 ```
 
