@@ -24,7 +24,7 @@ Puedes desplegar este laboratorio en **AWS EC2** o en un entorno de **virtualiza
 Utilizamos el instalador automático oficial de la [documentación de Wazuh](https://documentation.wazuh.com/current/quickstart.html):
 
 ```bash
-curl -sO [https://packages.wazuh.com/4.14/wazuh-install.sh](https://packages.wazuh.com/4.14/wazuh-install.sh) && sudo bash ./wazuh-install.sh -a
+curl -sO https://packages.wazuh.com/4.14/wazuh-install.sh && sudo bash ./wazuh-install.sh -a
 ```
 
 Al finalizar el despliegue, la terminal mostrará las credenciales y la URL de acceso al dashboard:
